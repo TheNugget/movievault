@@ -78,7 +78,7 @@ Download each official file from `https://datasets.imdbws.com/` using its Downlo
 - `GET /api/v1/imports/jobs`
 - `GET /api/v1/imports/jobs/{job_id}/errors.csv`
 
-Batch sizes are configurable per dataset from the Data Import page (100-50,000 rows). New jobs save the configured batch size; resumed jobs keep their original value. Job history refreshes with processed, inserted, updated, skipped, failed, current line, elapsed time, and rows/second.
+Batch sizes are configurable per dataset from the Data Import page (100-1,000,000 rows). Large batches require more memory and take longer to checkpoint or cancel; they may not improve throughput. New jobs save the configured batch size; resumed jobs keep their original value. Job history refreshes with processed, inserted, updated, skipped, failed, current line, elapsed time, and rows/second.
 
 Start import requires a completed, validated download and never downloads implicitly. Resume reuses the saved, checksum-verified snapshot and resumes at the most recently committed gzip checkpoint. Keep the downloaded `.tsv.gz` files until their imports complete. Row errors are retained in the database and streamed to a downloadable CSV report.
 

@@ -574,8 +574,9 @@ async def _process_episodes(
     season_map: dict[tuple[int, int], int] = {}
     if season_keys:
         series_ids = list({series_id for series_id, _ in season_keys})
-        result = await db.execute(select(Season.series_title_id, Season.season_number, Season.id).where(Season.series_title_id.in_(series_ids)))
-        season_map = {(series_id, number): identifier for series_id, number, identifier in result.all()}
+        for series_chunk in _chunks(series_ids, 5000):
+            result = await db.execute(select(Season.series_title_id, Season.season_number, Season.id).where(Season.series_title_id.in_(series_chunk)))
+            season_map.update({(series_id, number): identifier for series_id, number, identifier in result.all()})
     for value in parsed.values():
         number = value["season_number"]
         value["season_id"] = season_map.get((value["series_title_id"], number)) if number is not None else None
@@ -891,7 +892,7 @@ async def import_dataset(job_id: int) -> None:
             attempt_started = time.monotonic()
             for batch in stream_tsv_batches(
                 snapshot,
-                max(100, min(job.batch_size, 50000)),
+                max(100, min(job.batch_size, 1000000)),
                 start_line=start_line,
                 start_offset=start_offset,
             ):

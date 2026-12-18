@@ -119,6 +119,7 @@ export default function ImportAdmin() {
       {datasets.error && <div className="alert">Unable to load datasets. Check that the backend API is running.</div>}
       {settings.error && <div className="alert">Unable to load import settings.</div>}
       <p className="eyebrow">Batch size applies to new imports; resumed jobs keep their saved batch size.</p>
+      <p className="eyebrow">Large batches use more memory and take longer to checkpoint or cancel; they may not be faster.</p>
       {download.isError && <div className="alert">{download.error.message}</div>}
       {start.isError && <div className="alert">{start.error.message}</div>}
       {updateBatchSize.isError && <div className="alert">{updateBatchSize.error.message}</div>}
@@ -137,7 +138,7 @@ export default function ImportAdmin() {
                       className="batch-size-input"
                       type="number"
                       min={100}
-                      max={50000}
+                      max={1000000}
                       step={100}
                       value={batchSizes[dataset.name] ?? 5000}
                       onChange={(event) => {
@@ -146,7 +147,7 @@ export default function ImportAdmin() {
                       }}
                       onBlur={() => {
                         const value = batchSizes[dataset.name] ?? 5000;
-                        if (value >= 100 && value <= 50000) {
+                        if (value >= 100 && value <= 1000000) {
                           updateBatchSize.mutate({ name: dataset.name, batchSize: value });
                         }
                       }}

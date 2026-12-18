@@ -26,7 +26,7 @@ Imports are:
 
 The Download action fetches the dataset to the configured import directory and validates its expected gzip/TSV header. Start import is enabled only after that snapshot is available, and the API rejects attempts to start without it. The importer records SHA-256 and compressed size, then streams one physical TSV line at a time. Each job persists its batch size. PostgreSQL upserts and relationship inserts run in one transaction per configured batch; title/person IDs are fetched in bounded `IN` queries rather than looked up row by row.
 
-Default batch sizes are 5,000 for title basics, names, aliases, crew, and principals; and 10,000 for ratings and episodes. Each dataset can be configured from 100 to 50,000 rows. The batch-size setting is copied onto a job when it starts; changing the setting does not alter an active or resumable job.
+Default batch sizes are 5,000 for title basics, names, aliases, crew, and principals; and 10,000 for ratings and episodes. Each dataset can be configured from 100 to 1,000,000 rows. Larger batches require more memory, delay checkpoints and cancellation, and may not improve throughput. The batch-size setting is copied onto a job when it starts; changing the setting does not alter an active or resumable job.
 
 After each committed batch, the job stores processed/inserted/updated/skipped/failed counts, current line and uncompressed gzip offset, throughput, and a checkpoint. The UI polls active jobs every two seconds. An exact percentage is shown when a total is known; otherwise progress is reported as processed rows, current line, elapsed time, and rows per second rather than inventing a percentage.
 

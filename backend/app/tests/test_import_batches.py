@@ -245,7 +245,7 @@ async def test_remaining_dataset_batches_are_idempotent():
 
 
 @pytest.mark.asyncio
-async def test_import_job_resumes_from_checkpoint_and_reports_totals(tmp_path):
+async def test_import_job_resumes_from_checkpoint_and_reports_totals(tmp_path, monkeypatch):
     dataset = tmp_path / "resume-fixture.tsv.gz"
     records = [
         ["tconst", "titleType", "primaryTitle", "originalTitle", "isAdult", "startYear", "endYear", "runtimeMinutes", "genres"],
@@ -262,6 +262,13 @@ async def test_import_job_resumes_from_checkpoint_and_reports_totals(tmp_path):
     digest = hashlib.sha256(dataset.read_bytes()).hexdigest()
     initial_batch = list(stream_tsv_batches(dataset, batch_size=3))[0]
     title_keys = [row[0] for row in records[1:]]
+    batch_sizes = []
+
+    def track_batch_size(path, batch_size, **kwargs):
+        batch_sizes.append(batch_size)
+        return stream_tsv_batches(path, batch_size, **kwargs)
+
+    monkeypatch.setattr("app.importers.imdb.stream_tsv_batches", track_batch_size)
 
     async with SessionLocal() as db:
         source = await get_or_create_source(db)
@@ -277,7 +284,7 @@ async def test_import_job_resumes_from_checkpoint_and_reports_totals(tmp_path):
                 source_id=source.id,
                 dataset_name="title.basics.tsv.gz",
                 status="queued",
-                batch_size=2,
+                batch_size=1000000,
                 snapshot_path=str(dataset.resolve()),
                 snapshot_sha256=digest,
                 records_processed=3,
@@ -314,6 +321,7 @@ async def test_import_job_resumes_from_checkpoint_and_reports_totals(tmp_path):
             await import_dataset(job.id)
             await db.refresh(job)
 
+            assert batch_sizes == [1000000]
             assert job.status == "completed"
             assert job.records_processed == 4
             assert job.records_inserted == 4

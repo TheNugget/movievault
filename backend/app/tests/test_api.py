@@ -27,24 +27,29 @@ async def test_dataset_batch_size_can_be_configured():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         updated = await client.put(
             "/api/v1/imports/datasets/title.basics.tsv.gz/settings",
-            json={"batch_size": 1200},
+            json={"batch_size": 1000000},
         )
         settings = await client.get("/api/v1/imports/settings")
 
     assert updated.status_code == 200
-    assert updated.json()["batch_size"] == 1200
+    assert updated.json()["batch_size"] == 1000000
     title_setting = next(
         item for item in settings.json()["data"]
         if item["dataset_name"] == "title.basics.tsv.gz"
     )
-    assert title_setting["batch_size"] == 1200
+    assert title_setting["batch_size"] == 1000000
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         invalid = await client.put(
             "/api/v1/imports/datasets/title.basics.tsv.gz/settings",
             json={"batch_size": 10},
         )
+        too_large = await client.put(
+            "/api/v1/imports/datasets/title.basics.tsv.gz/settings",
+            json={"batch_size": 1000001},
+        )
     assert invalid.status_code == 422
+    assert too_large.status_code == 422
     async with SessionLocal() as db:
         if previous_batch_size is None:
             await db.execute(

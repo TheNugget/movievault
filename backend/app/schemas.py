@@ -46,6 +46,7 @@ class PersonOut(BaseModel):
     birth_year: int | None
     death_year: int | None
     imdb_nconst: str | None
+    professions: list[str] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 
@@ -93,7 +94,7 @@ class DatasetImportSettingOut(BaseModel):
 
 
 class DatasetImportSettingUpdate(BaseModel):
-    batch_size: int = Field(ge=100, le=50000)
+    batch_size: int = Field(ge=100, le=1000000)
 
 
 class ImportErrorOut(BaseModel):

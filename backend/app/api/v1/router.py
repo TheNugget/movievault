@@ -20,6 +20,7 @@ from app.importers.imdb import (
 )
 from app.models import (
     Character,
+    CharacterAppearance,
     Credit,
     DatasetImportSetting,
     Episode,
@@ -27,6 +28,8 @@ from app.models import (
     ImportError,
     ImportJob,
     Person,
+    PersonProfession,
+    Profession,
     Rating,
     Source,
     Title,
@@ -115,12 +118,34 @@ async def search_people(
 ):
     query = select(Person)
     if search:
-        query = query.where(Person.primary_name.ilike(f"%{search}%"))
+        escaped = search.replace("%", r"\%").replace("_", r"\_")
+        query = query.where(Person.primary_name.ilike(f"{escaped}%"))
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
     result = await db.execute(query.order_by(Person.id).offset((page - 1) * page_size).limit(page_size))
     people = result.scalars().all()
+    person_ids = [person.id for person in people]
+    professions_by_person: dict[int, list[str]] = {}
+    if person_ids:
+        profession_result = await db.execute(
+            select(PersonProfession.person_id, Profession.name)
+            .join(Profession, Profession.id == PersonProfession.profession_id)
+            .where(PersonProfession.person_id.in_(person_ids))
+            .order_by(Profession.name)
+        )
+        for person_id, profession_name in profession_result.all():
+            professions_by_person.setdefault(person_id, []).append(profession_name)
     return Page(
-        data=[PersonOut.model_validate(person) for person in people],
+        data=[
+            PersonOut(
+                id=person.id,
+                primary_name=person.primary_name,
+                birth_year=person.birth_year,
+                death_year=person.death_year,
+                imdb_nconst=person.imdb_nconst,
+                professions=professions_by_person.get(person.id, []),
+            )
+            for person in people
+        ],
         pagination=Pagination(
             page=page,
             page_size=page_size,
@@ -158,12 +183,25 @@ async def person_detail(person_id: int, db: AsyncSession = Depends(get_db)):
     person = await db.get(Person, person_id)
     if person is None:
         raise HTTPException(status_code=404, detail="Person not found")
+    profession_result = await db.execute(
+        select(Profession.name)
+        .join(PersonProfession, PersonProfession.profession_id == Profession.id)
+        .where(PersonProfession.person_id == person_id)
+        .order_by(Profession.name)
+    )
     credits = (await db.execute(
         select(Credit).where(Credit.person_id == person_id).order_by(Credit.ordering).limit(500)
     )).scalars().all()
     return {
         "data": {
-            "person": PersonOut.model_validate(person),
+            "person": PersonOut(
+                id=person.id,
+                primary_name=person.primary_name,
+                birth_year=person.birth_year,
+                death_year=person.death_year,
+                imdb_nconst=person.imdb_nconst,
+                professions=list(profession_result.scalars().all()),
+            ).model_dump(),
             "credits": [
                 {
                     "title_id": credit.title_id,
@@ -174,6 +212,156 @@ async def person_detail(person_id: int, db: AsyncSession = Depends(get_db)):
                 for credit in credits
             ],
         }
+    }
+
+
+@router.get("/people/{person_id}/adjacency")
+async def person_adjacency(
+    person_id: int,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+):
+    person = await db.get(Person, person_id)
+    if person is None:
+        raise HTTPException(status_code=404, detail="Person not found")
+
+    title_query = (
+        select(Credit.title_id)
+        .where(Credit.person_id == person_id)
+        .distinct()
+        .order_by(Credit.title_id)
+    )
+    title_count_query = select(func.count()).select_from(title_query.subquery())
+    total = (await db.execute(title_count_query)).scalar_one()
+    title_result = await db.execute(
+        title_query.offset((page - 1) * page_size).limit(page_size)
+    )
+    title_ids = list(title_result.scalars().all())
+    if not title_ids:
+        return {
+            "data": [],
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": ceil(total / page_size) if total else 0,
+            },
+        }
+
+    titles_result = await db.execute(select(Title).where(Title.id.in_(title_ids)))
+    titles = {title.id: title for title in titles_result.scalars().all()}
+    credits_result = await db.execute(
+        select(Credit).where(Credit.title_id.in_(title_ids)).order_by(Credit.title_id, Credit.ordering)
+    )
+    credits = credits_result.scalars().all()
+
+    person_ids = {credit.person_id for credit in credits}
+    people_result = await db.execute(select(Person).where(Person.id.in_(person_ids)))
+    people = {item.id: item for item in people_result.scalars().all()}
+
+    appearances_result = await db.execute(
+        select(CharacterAppearance.credit_id, Character.canonical_name)
+        .join(Character, Character.id == CharacterAppearance.character_id)
+        .where(CharacterAppearance.credit_id.in_([credit.id for credit in credits]))
+    )
+    characters_by_credit: dict[int, list[str]] = {}
+    for credit_id, character_name in appearances_result.all():
+        characters_by_credit.setdefault(credit_id, []).append(character_name)
+
+    episode_result = await db.execute(
+        select(Episode, Title)
+        .join(Title, Title.id == Episode.series_title_id)
+        .where(Episode.episode_title_id.in_(title_ids))
+    )
+    episode_context = {
+        episode.episode_title_id: {
+            "series_title": series.primary_title,
+            "series_id": series.id,
+            "season_number": episode.season_number,
+            "episode_number": episode.episode_number,
+        }
+        for episode, series in episode_result.all()
+    }
+
+    neighbors: list[dict] = []
+    seen: set[tuple[int, int, str, str]] = set()
+    for title_id in title_ids:
+        title = titles.get(title_id)
+        if title is None:
+            continue
+        title_credits = [credit for credit in credits if credit.title_id == title_id]
+        left_credits = [credit for credit in title_credits if credit.person_id == person_id]
+        if not left_credits:
+            continue
+        for left_credit in left_credits:
+            for right_credit in title_credits:
+                if right_credit.person_id == person_id:
+                    continue
+                right_person = people.get(right_credit.person_id)
+                if right_person is None:
+                    continue
+                dedupe_key = (
+                    right_credit.person_id,
+                    title_id,
+                    left_credit.credit_type,
+                    right_credit.credit_type,
+                )
+                if dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
+                context = episode_context.get(title_id)
+                excluded_departments = {"self", "archive_footage"}
+                neighbors.append({
+                    "person": {
+                        "id": right_person.id,
+                        "name": right_person.primary_name,
+                        "birth_year": right_person.birth_year,
+                        "death_year": right_person.death_year,
+                        "imdb_id": right_person.imdb_nconst,
+                    },
+                    "production": {
+                        "id": title.id,
+                        "title": title.primary_title,
+                        "year": title.start_year,
+                        "type": title.title_type,
+                        "imdb_id": title.imdb_tconst,
+                        **(context or {}),
+                    },
+                    "left_credit": {
+                        "person_id": left_credit.person_id,
+                        "credit_type": left_credit.credit_type,
+                        "department": left_credit.department,
+                        "job": left_credit.job,
+                        "character": (
+                            characters_by_credit.get(left_credit.id, [None])[0]
+                            if characters_by_credit.get(left_credit.id)
+                            else None
+                        ),
+                        "exclude": left_credit.department in excluded_departments,
+                    },
+                    "right_credit": {
+                        "person_id": right_credit.person_id,
+                        "credit_type": right_credit.credit_type,
+                        "department": right_credit.department,
+                        "job": right_credit.job,
+                        "character": (
+                            characters_by_credit.get(right_credit.id, [None])[0]
+                            if characters_by_credit.get(right_credit.id)
+                            else None
+                        ),
+                        "exclude": right_credit.department in excluded_departments,
+                    },
+                })
+
+    return {
+        "data": neighbors,
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "total_pages": ceil(total / page_size) if total else 0,
+        },
     }
 
 
