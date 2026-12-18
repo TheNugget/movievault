@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+*.egg-info/
 
 # Environment
 .env
@@ -14,6 +15,8 @@ venv/
 node_modules/
 dist/
 .vite/
+*.tsbuildinfo
+frontend/vite.config.d.ts
 
 # Database
 *.db
